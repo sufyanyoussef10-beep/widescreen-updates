@@ -77,6 +77,19 @@ jobs:
           lipo -archs universal/Widescreen.app/Contents/MacOS/Electron
           lipo -archs universal/Widescreen.app/Contents/Resources/ffmpeg/ffmpeg
 
+      # The app talks to Blackmagic cards (DeckLink, UltraStudio) through this small program (decklink/, with the
+      # DeckLink SDK 12.0 headers of Blackmagic Design under the Boost licence). It needs Desktop Video on the Mac it
+      # runs on; without it, it says so and finds no card ("[]"), which is what this machine shows.
+      - name: The helper for Blackmagic cards
+        run: |
+          D=universal/Widescreen.app/Contents/Resources/decklink
+          mkdir -p "$D"
+          clang++ -std=c++17 -O2 -Wno-deprecated-declarations -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 decklink/widescreen-decklink.cpp decklink/sdk/DeckLinkAPIDispatch.cpp -framework CoreFoundation -o "$D/widescreen-decklink"
+          cp decklink/sdk/LICENSE.txt "$D/DeckLink SDK - licence.txt"
+          lipo -archs "$D/widescreen-decklink"
+          "$D/widescreen-decklink" list
+          test "$("$D/widescreen-decklink" list 2>/dev/null)" = "[]"
+
       - name: Sign (ad hoc) and verify
         run: |
           codesign --force --deep --sign - universal/Widescreen.app

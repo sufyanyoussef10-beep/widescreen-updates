@@ -197,6 +197,21 @@ if (up) {
       if (S.preview) S.preview.snapshot(x, 64, 36); const px = x.getImageData(0, 0, 64, 36).data; let red = 0; for (let i = 0; i < px.length; i += 4) if (px[i] > 150 && px[i + 1] < 110 && px[i + 2] < 110) red++;
       return { kind: c.kind, status: c.status, pages: c.pages ? c.pages.length : 0, error: c.error || '', redPixels: red };`);
     note('a PDF becomes slides (three pages), and the first one is shown', !!r && r.kind === 'slides' && r.status === 'ok' && r.pages === 3 && r.redPixels > 1500, r, false);
+    // a presentation clicker types Page Down / Page Up: while slides are on the screens those keys belong to
+    // Widescreen, wherever the keyboard is (macOS: a global shortcut); a key turns the slide
+    const k = await page(`await wait(800); let shell = null; try { shell = await Promise.race([WS.host.call('shellState', {}), wait(3000).then(() => null)]); } catch (e) { }
+      const li = S.project.layers.findIndex(l => { const p = E.playing(l); return p && p.clip.kind === 'slides'; });
+      const before = li >= 0 ? (E.playing(S.project.layers[li]).r.page | 0) : -1;
+      WS.fire('host:clicker', { dir: 1 }); await wait(500);
+      const after = li >= 0 ? (E.playing(S.project.layers[li]).r.page | 0) : -1;
+      return { clicker: shell && shell.clicker, pageDown: shell && shell.pageDown, before, after };`);
+    note('with slides on the screens Page Down / Page Up of a clicker belong to Widescreen, and turn the slide', !!k && k.pageDown === true && k.before === 0 && k.after === 1, k, false);
+  });
+
+  // a PowerPoint file: this Mac has no Keynote, PowerPoint or LibreOffice, so it says what is needed
+  await safe('PowerPoint', async () => {
+    const r = await page(`return { powerpoint: S.powerpoint, pptVideo: S.pptVideo };`);
+    note('without Keynote, PowerPoint or LibreOffice the app knows it cannot read presentations (and never offers one video of one)', !!r && r.powerpoint === false && r.pptVideo === false, r, false);
   });
 
   // the keyboard, and the words a Mac user reads
