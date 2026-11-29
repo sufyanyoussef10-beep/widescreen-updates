@@ -87,8 +87,14 @@ jobs:
 
       - name: Build
         run: |
-          SDK="$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)"      # (the SDK with its version in its name)
-          echo "SDK: $SDK"
+          # libajantv2 reads the SDK version from the name of the SDK folder (MacOSX15.5.sdk); give it such a name.
+          REAL="$(xcrun --sdk macosx --show-sdk-path)"
+          V="$(xcrun --sdk macosx --show-sdk-version)"
+          case "$V" in *.*) ;; *) V="$V.0" ;; esac
+          SDK="$(dirname "$REAL")/MacOSX$V.sdk"
+          if [ ! -e "$SDK" ]; then mkdir -p "$RUNNER_TEMP/sdk"; ln -sfn "$REAL" "$RUNNER_TEMP/sdk/MacOSX$V.sdk"; SDK="$RUNNER_TEMP/sdk/MacOSX$V.sdk"; fi
+          ls -la "$(dirname "$REAL")"
+          echo "SDK: $SDK ($REAL, version $V)"
           cmake --version
           cmake -S aja -B build -DCMAKE_BUILD_TYPE=Release -DLIBAJANTV2_TAG="$LIBAJANTV2_TAG" \
                 -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_SYSROOT="$SDK"
