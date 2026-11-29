@@ -90,6 +90,24 @@ jobs:
           "$D/widescreen-decklink" list
           test "$("$D/widescreen-decklink" list 2>/dev/null)" = "[]"
 
+      # AJA cards (KONA, Io, T-TAP) the same way, through widescreen-aja (aja/, with libajantv2, AJA's NTV2 SDK under
+      # the MIT licence). It is built by aja.yml (libajantv2 takes long to build) and taken from that release here,
+      # checked against its SHA-256. Without AJA's driver it says so and finds no card ("[]").
+      - name: The helper for AJA cards
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          D=universal/Widescreen.app/Contents/Resources/aja
+          mkdir -p "$D" ajain
+          gh release download aja-helper-1 --repo "$GITHUB_REPOSITORY" --pattern 'widescreen-aja-mac-universal' --pattern 'libajantv2-LICENSE.txt' --dir ajain
+          echo "e368fae6a06527bbb9269aa255567b7a4fb2cdb2b1fadd2d37ec7b325d05e86b  ajain/widescreen-aja-mac-universal" | shasum -a 256 -c
+          cp ajain/widescreen-aja-mac-universal "$D/widescreen-aja"
+          chmod +x "$D/widescreen-aja"
+          cp ajain/libajantv2-LICENSE.txt "$D/libajantv2 - licence.txt"
+          lipo -archs "$D/widescreen-aja"
+          "$D/widescreen-aja" list
+          test "$("$D/widescreen-aja" list 2>/dev/null)" = "[]"
+
       - name: Sign (ad hoc) and verify
         run: |
           codesign --force --deep --sign - universal/Widescreen.app
