@@ -1,0 +1,169 @@
+# Makes widescreen-aja, the small program through which Widescreen plays pictures out on AJA cards (KONA, Io, T-TAP,
+# Corvid), on GitHub's machines: one for Windows x64 (MSVC, the C runtime inside it: no Visual C++ redistributable)
+# and one for macOS (one program for Apple-chip and Intel Macs, macOS 11 or newer). Its source is aja/; AJA's
+# open-source SDK libajantv2 (MIT licence) is fetched at the tag LIBAJANTV2_TAG while it is built.
+#
+# These machines have no AJA driver and no card, so each program is only checked for what it says then:
+# "list" prints [] (with a reason on stderr), "out" prints an "error ..." line and ends with 1.
+# Both programs and the licence of libajantv2 then go to the pre-release aja-helper-1 (replacing what it held).
+#
+# Started by hand: Actions > AJA helper > Run workflow.
+name: AJA helper
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aja
+  cancel-in-progress: false
+
+env:
+  LIBAJANTV2_TAG: ntv2_18_0_0
+  RELEASE_TAG: aja-helper-1
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: bash
+        run: |
+          cmake -S aja -B build -G "Visual Studio 17 2022" -A x64 -DLIBAJANTV2_TAG="$LIBAJANTV2_TAG"
+          cmake --build build --config Release --parallel
+          ls -la build/Release
+
+      - name: Only Windows itself is needed (no Visual C++ redistributable)
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $deps = & $dumpbin.FullName /nologo /dependents build\Release\widescreen-aja.exe
+          $deps
+          if ($deps -match 'VCRUNTIME|MSVCP|ucrtbase|api-ms-win-crt') { throw 'the program needs the Visual C++ runtime' }
+
+      - name: What it says without an AJA driver
+        shell: bash
+        run: |
+          P=build/Release/widescreen-aja.exe
+          set +e
+          "$P" list >list.out 2>list.err; rc=$?
+          echo "== widescreen-aja list: exit $rc"; echo "-- stdout:"; cat list.out; echo "-- stderr:"; cat list.err
+          "$P" out X Y >out.out 2>out.err; rc2=$?
+          echo "== widescreen-aja out X Y: exit $rc2"; echo "-- stdout:"; cat out.out; echo "-- stderr:"; cat out.err
+          set -e
+          test "$rc" = 0
+          test "$(cat list.out)" = "[]"
+          test "$rc2" = 1
+          test "$(wc -l < out.out | tr -d ' ')" = 1
+          grep -q '^error ' out.out
+
+      - name: Keep the program
+        shell: bash
+        run: |
+          mkdir dist
+          cp build/Release/widescreen-aja.exe dist/widescreen-aja-windows-x64.exe
+          cp build/Release/libajantv2-LICENSE.txt dist/libajantv2-LICENSE.txt
+          sha256sum dist/*; ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aja-windows
+          retention-days: 7
+          path: dist/
+
+  mac:
+    name: macOS (Apple and Intel chips)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          SDK="$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)"      # (the SDK with its version in its name)
+          echo "SDK: $SDK"
+          cmake --version
+          cmake -S aja -B build -DCMAKE_BUILD_TYPE=Release -DLIBAJANTV2_TAG="$LIBAJANTV2_TAG" \
+                -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_SYSROOT="$SDK"
+          cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+          ls -la build
+
+      - name: One program for both kinds of Mac, macOS 11 or newer
+        run: |
+          P=build/widescreen-aja
+          lipo -archs "$P"
+          lipo "$P" -verify_arch arm64 x86_64
+          otool -L "$P"
+          vtool -show-build "$P" | grep -E 'architecture|minos|platform'
+          test -z "$(vtool -show-build "$P" | awk '/minos/ {print $2}' | grep -v '^11\.0$')"
+
+      - name: What it says without an AJA driver
+        run: |
+          P=build/widescreen-aja
+          set +e
+          "$P" list >list.out 2>list.err; rc=$?
+          echo "== widescreen-aja list: exit $rc"; echo "-- stdout:"; cat list.out; echo "-- stderr:"; cat list.err
+          "$P" out X Y >out.out 2>out.err; rc2=$?
+          echo "== widescreen-aja out X Y: exit $rc2"; echo "-- stdout:"; cat out.out; echo "-- stderr:"; cat out.err
+          arch -x86_64 "$P" list >list86.out 2>list86.err; rc3=$?
+          echo "== (Intel part, under Rosetta) widescreen-aja list: exit $rc3"; echo "-- stdout:"; cat list86.out; echo "-- stderr:"; cat list86.err
+          set -e
+          test "$rc" = 0
+          test "$(cat list.out)" = "[]"
+          test "$rc2" = 1
+          test "$(wc -l < out.out | tr -d ' ')" = 1
+          grep -q '^error ' out.out
+
+      - name: Keep the program
+        run: |
+          mkdir dist
+          cp build/widescreen-aja dist/widescreen-aja-mac-universal
+          chmod +x dist/widescreen-aja-mac-universal
+          shasum -a 256 dist/*; ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aja-mac
+          retention-days: 7
+          path: dist/
+
+  publish:
+    name: Pre-release aja-helper-1
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+
+      - name: The three files
+        run: |
+          mkdir out
+          cp in/aja-windows/widescreen-aja-windows-x64.exe out/
+          cp in/aja-windows/libajantv2-LICENSE.txt out/
+          cp in/aja-mac/widescreen-aja-mac-universal out/
+          chmod +x out/widescreen-aja-mac-universal
+          cd out
+          sha256sum *
+          stat -c '%n %s bytes' *
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "AJA helper (widescreen-aja)" \
+              --notes "widescreen-aja: the helper through which Widescreen plays out on AJA cards. Built by .github/workflows/aja.yml from aja/ against libajantv2 $LIBAJANTV2_TAG (MIT licence, see libajantv2-LICENSE.txt)."
+          fi
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            out/widescreen-aja-windows-x64.exe out/widescreen-aja-mac-universal out/libajantv2-LICENSE.txt
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
